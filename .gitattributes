@@ -1,0 +1,42 @@
+* text=auto eol=lf
+
+# Исходники
+*.vue   text eol=lf
+*.ts    text eol=lf
+*.tsx   text eol=lf
+*.js    text eol=lf
+*.mjs   text eol=lf
+*.cjs   text eol=lf
+*.jsx   text eol=lf
+*.css   text eol=lf
+*.scss  text eol=lf
+*.html  text eol=lf
+*.svg   text eol=lf
+
+# Конфиги и документы
+*.json  text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.md    text eol=lf
+*.conf  text eol=lf
+*.py    text eol=lf
+*.sh    text eol=lf
+Dockerfile text eol=lf
+.env*   text eol=lf
+
+# Генерируемые файлы: не показывать в диффах
+package-lock.json  -diff linguist-generated
+src/shared/api/types.gen.ts linguist-generated
+src/shared/api/openapi3.json linguist-generated
+
+# Бинарные файлы
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.webp  binary
+*.ico   binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.eot   binary

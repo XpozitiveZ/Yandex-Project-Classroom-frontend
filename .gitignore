@@ -1,0 +1,10 @@
+node_modules
+dev/
+.env
+.env.local
+src/auto-imports.d.ts
+src/components.d.ts
+src/shared/api/types.gen.ts
+src/shared/api/openapi3.json
+dist/
+.DS_Store
