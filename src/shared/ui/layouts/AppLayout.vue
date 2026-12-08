@@ -28,11 +28,13 @@
             </n-icon>
           </template>
         </n-button>
+        <n-tag v-if="offline" role="status" type="warning" size="small" title="Сервер недоступен. Открываются сохранённые данные.">Offline</n-tag>
       </div>
 
-      <!-- Профиль и выход (desktop) -->
-      <n-space align="center" v-if="!isMobile">
-        <n-dropdown :options="profileMenuOptions" @select="handleProfileMenuSelect">
+      <n-space align="center" size="small">
+        <n-button v-if="!offline && syncState === 'failed'" text size="small" @click="syncCompletion(true)">Повторить синхронизацию</n-button>
+        <n-tag v-else-if="!offline && syncState === 'syncing'" size="small">Синхронизация…</n-tag>
+        <n-dropdown v-if="!isMobile" :options="profileMenuOptions" @select="handleProfileMenuSelect">
           <n-button text>
             <n-space align="center" size="small">
               <n-avatar :size="32" :src="avatarUrl" color="#22c55e">
@@ -42,14 +44,10 @@
             </n-space>
           </n-button>
         </n-dropdown>
-      </n-space>
-
-      <!-- Мобильная версия (только аватар) -->
-      <div v-else>
-        <n-avatar :size="32" :src="avatarUrl" color="#22c55e">
+        <n-avatar v-else :size="32" :src="avatarUrl" color="#22c55e">
           {{ userInitials }}
         </n-avatar>
-      </div>
+      </n-space>
     </n-layout-header>
 
     <!-- Drawer для мобильного меню -->
@@ -78,12 +76,15 @@ import { computed, ref, h } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useWindowSize } from '@vueuse/core'
 import { useAuthStore } from '@/shared/auth/store'
-import { useLogoutMutation } from '@/features/auth/queries'
+import { useLogout } from '@/features/auth/queries'
+import { useOfflineStatus } from '@/shared/api/connection'
+import { syncCompletion, syncState } from '@/shared/offline/courses'
 
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 const { width } = useWindowSize()
+const offline = useOfflineStatus()
 
 const isMobile = computed(() => width.value < 768)
 const showDrawer = ref(false)
@@ -145,7 +146,7 @@ const profileMenuOptions = [
   },
 ]
 
-const { mutate: logout } = useLogoutMutation()
+const handleLogout = useLogout()
 
 const handleProfileMenuSelect = (key: string) => {
   if (key === 'profile') {
@@ -155,19 +156,6 @@ const handleProfileMenuSelect = (key: string) => {
   }
 }
 
-const handleLogout = () => {
-  logout(undefined, {
-    onSuccess: () => {
-      authStore.clearTokens()
-      router.push('/auth/login')
-    },
-    onError: () => {
-      // Даже если логаут на сервере не удался, очищаем локально
-      authStore.clearTokens()
-      router.push('/auth/login')
-    },
-  })
-}
 </script>
 
 <style scoped>

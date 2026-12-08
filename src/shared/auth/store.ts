@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { shallowRef, computed } from 'vue'
 import { saveSession, clearSession } from './session'
 
 export interface User {
@@ -11,33 +11,55 @@ export interface User {
   role?: string
 }
 
+interface Session {
+  accessToken: string
+  refreshToken: string
+  user: User
+}
+
 export const useAuthStore = defineStore('auth', () => {
-  const accessToken = ref<string | null>(null)
-  const refreshToken = ref<string | null>(null)
-  const user = ref<User | null>(null)
+  const state = shallowRef<{ id: number; session: Session | null }>({ id: 0, session: null })
+  const sessionId = computed(() => state.value.id)
+  const accessToken = computed(() => state.value.session?.accessToken ?? null)
+  const refreshToken = computed(() => state.value.session?.refreshToken ?? null)
+  const user = computed(() => state.value.session?.user ?? null)
+  const isAuthenticated = computed(() => state.value.session !== null)
 
-  const isAuthenticated = computed(() => accessToken.value !== null)
-
-  const setTokens = (access: string, refresh: string, userData: User) => {
-    accessToken.value = access
-    refreshToken.value = refresh
-    user.value = userData
-    saveSession(access, refresh, userData)
+  function setSession(session: Session, id: number) {
+    saveSession(session.accessToken, session.refreshToken, session.user)
+    state.value = { id, session }
   }
 
-  const clearTokens = () => {
-    accessToken.value = null
-    refreshToken.value = null
-    user.value = null
+  function setTokens(accessToken: string, refreshToken: string, user: User) {
+    setSession({ accessToken, refreshToken, user }, sessionId.value + 1)
+  }
+
+  function refreshAccessToken(accessToken: string) {
+    const session = state.value.session
+    if (session) setSession({ ...session, accessToken }, sessionId.value)
+  }
+
+  function updateUser(profile: Partial<User>) {
+    const session = state.value.session
+    if (session) setSession({ ...session, user: { ...session.user, ...profile } }, sessionId.value)
+  }
+
+  function clearTokens() {
+    if (!state.value.session) return
     clearSession()
+    state.value = { id: sessionId.value + 1, session: null }
   }
 
   return {
+    state,
+    sessionId,
     accessToken,
     refreshToken,
     user,
     isAuthenticated,
     setTokens,
+    refreshAccessToken,
+    updateUser,
     clearTokens,
   }
 })

@@ -1,13 +1,16 @@
 import type { Router } from 'vue-router'
+import type { Middleware } from 'openapi-fetch'
 import { apiClient } from './client'
 import { useAuthStore } from '@/shared/auth/store'
+import { ApiError, unwrap } from './unwrap'
+import { readRefreshedAccessToken } from './refresh-access-token'
 
-const publicAuthPaths = new Set(['/auth/login', '/auth/register', '/auth/refresh'])
+const unmanagedPaths = new Set(['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout', '/ping'])
 
 export function setupApiInterceptors(router: Router) {
   const authStore = useAuthStore()
-  const copies = new WeakMap<Request, { copy: Request; token: string; refreshToken: string | null }>()
-  let refreshing: { token: string; promise: Promise<string | undefined> } | undefined
+  const requests = new WeakMap<Request, { copy: Request; token: string; sessionId: number }>()
+  let refreshing: { sessionId: number; token: string; promise: Promise<string | undefined> } | undefined
 
   function expireSession() {
     authStore.clearTokens()
@@ -17,49 +20,60 @@ export function setupApiInterceptors(router: Router) {
     }
   }
 
-  function refresh(token: string) {
-    if (refreshing?.token === token) return refreshing.promise
+  function checkSession(sessionId: number) {
+    if (authStore.sessionId !== sessionId) throw new DOMException('Сессия изменилась', 'AbortError')
+  }
+
+  function refresh(sessionId: number, token: string) {
+    if (refreshing?.sessionId === sessionId && refreshing.token === token) return refreshing.promise
     const refreshToken = authStore.refreshToken
-    const userId = authStore.user?.user_id
-    const stillCurrent = () => authStore.refreshToken === refreshToken && authStore.user?.user_id === userId
     const promise = (async () => {
-      if (!refreshToken || !userId) return
+      if (!refreshToken) return
       const result = await apiClient.POST('/auth/refresh', { body: { refresh_token: refreshToken } })
-      if (!stillCurrent() || authStore.accessToken !== token) return
+      checkSession(sessionId)
       if (result.response.status === 401) {
         expireSession()
         return
       }
-      if (!result.data?.access_token) throw new Error('Не удалось обновить сессию. Повторите попытку позже.')
-      const user = authStore.user
-      if (!user) return
-      authStore.setTokens(result.data.access_token, refreshToken, user)
-      return result.data.access_token
-    })().finally(() => { if (refreshing?.promise === promise) refreshing = undefined })
-    refreshing = { token, promise }
+      const accessToken = readRefreshedAccessToken(unwrap(result))
+      authStore.refreshAccessToken(accessToken)
+      return accessToken
+    })().finally(() => {
+      if (refreshing?.promise === promise) refreshing = undefined
+    })
+    refreshing = { sessionId, token, promise }
     return promise
   }
 
-  apiClient.use({
+  const middleware: Middleware = {
     onRequest(request) {
-      if (!publicAuthPaths.has(request.schemaPath) && authStore.accessToken) {
-        request.headers.set('Authorization', `Bearer ${authStore.accessToken}`)
-        copies.set(request, { copy: request.clone(), token: authStore.accessToken, refreshToken: authStore.refreshToken })
-      }
+      if (unmanagedPaths.has(request.schemaPath)) return request
+      const token = authStore.accessToken
+      if (!token) throw new ApiError('Войдите в систему', 401)
+      request.headers.set('Authorization', `Bearer ${token}`)
+      requests.set(request, { copy: request.clone(), token, sessionId: authStore.sessionId })
       return request
     },
     async onResponse(response, options, request) {
-      const original = copies.get(request)
-      copies.delete(request)
-      if (response.status !== 401 || !original || !original.refreshToken) return response
-      if (authStore.refreshToken !== original.refreshToken) return response
+      const original = requests.get(request)
+      if (!original) return response
+      requests.delete(request)
+      checkSession(original.sessionId)
+      request.signal.throwIfAborted()
+      if (response.status !== 401) return response
       const current = authStore.accessToken
-      const refreshed = current === original.token ? await refresh(original.token) : current
-      if (!refreshed || authStore.accessToken !== refreshed || authStore.refreshToken !== original.refreshToken) return response
-      original.copy.headers.set('Authorization', `Bearer ${refreshed}`)
+      const token = current === original.token ? await refresh(original.sessionId, original.token) : current
+      if (!token) return response
+      checkSession(original.sessionId)
+      request.signal.throwIfAborted()
+      original.copy.headers.set('Authorization', `Bearer ${token}`)
       const retry = await options.fetch(original.copy)
-      if (retry.status === 401 && authStore.accessToken === refreshed) expireSession()
+      checkSession(original.sessionId)
+      request.signal.throwIfAborted()
+      if (retry.status === 401 && authStore.accessToken === token) expireSession()
       return retry
     },
-  })
+  }
+  apiClient.use(middleware)
+  return () => apiClient.eject(middleware)
 }

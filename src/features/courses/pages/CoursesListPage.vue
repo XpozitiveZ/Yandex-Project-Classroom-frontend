@@ -3,8 +3,8 @@
     <n-space justify="space-between" align="center">
       <n-h1 style="margin: 0">Курсы</n-h1>
       <n-space>
-        <n-button @click="showJoin = true">Вступить по коду</n-button>
-        <n-button type="primary" @click="showCreate = true">Создать курс</n-button>
+        <n-button :disabled="offline || saving" @click="showJoin = true">Вступить по коду</n-button>
+        <n-button type="primary" :disabled="offline || saving" @click="showCreate = true">Создать курс</n-button>
       </n-space>
     </n-space>
 
@@ -14,8 +14,8 @@
           <n-alert v-if="mine.isError.value" type="error" title="Не удалось загрузить курсы">
             {{ errMessage(mine.error.value) }}
           </n-alert>
-          <n-empty v-else-if="!mine.isLoading.value && !mine.data.value?.length" description="Пока нет курсов" />
-          <div v-else class="grid">
+          <n-empty v-if="mine.isSuccess.value && !mine.data.value?.length" :description="offline ? 'Нет курсов, сохранённых офлайн' : 'Пока нет курсов'" />
+          <div v-else-if="mine.data.value?.length" class="grid">
             <n-card
               v-for="c in mine.data.value"
               :key="c.course_id"
@@ -25,7 +25,7 @@
             >
               <template #header>{{ c.title }}</template>
               <template #header-extra>
-                <n-tag v-if="c.teacher_id === me?.user_id" type="success" size="small">Учитель</n-tag>
+                <n-tag v-if="c.teacher_id === auth.user?.user_id" type="success" size="small">Учитель</n-tag>
                 <n-tag v-else size="small">Студент</n-tag>
               </template>
               <n-ellipsis :line-clamp="3">{{ c.description }}</n-ellipsis>
@@ -38,19 +38,25 @@
         </n-spin>
       </n-tab-pane>
 
-      <n-tab-pane name="catalog" tab="Каталог">
+      <n-tab-pane name="catalog" tab="Каталог" :disabled="offline">
         <n-input v-model:value="searchInput" placeholder="Поиск по названию" clearable style="max-width: 360px" />
         <n-spin :show="catalog.isLoading.value">
           <n-alert v-if="catalog.isError.value" type="error" title="Не удалось загрузить каталог" style="margin-top: 12px">
             {{ errMessage(catalog.error.value) }}
           </n-alert>
-          <n-empty v-else-if="!catalog.isLoading.value && !catalog.data.value?.courses?.length" description="Ничего не найдено" style="margin-top: 24px" />
-          <div v-else class="grid" style="margin-top: 12px">
+          <n-empty v-if="catalog.isSuccess.value && !catalog.data.value?.courses?.length" description="Ничего не найдено" style="margin-top: 24px" />
+          <div v-else-if="catalog.data.value?.courses?.length" class="grid" style="margin-top: 12px">
             <n-card v-for="c in catalog.data.value?.courses" :key="c.course_id" :title="c.title">
               <n-ellipsis :line-clamp="3">{{ c.description }}</n-ellipsis>
               <template #action>
                 <n-button v-if="c.is_member" @click="router.push(`/courses/${c.course_id}`)">Открыть</n-button>
-                <n-button v-else type="primary" :loading="joinPublic.isPending.value" @click="handleJoinPublic(c.course_id!)">
+                <n-button
+                  v-else
+                  type="primary"
+                  :disabled="saving"
+                  :loading="joinPublic.isPending.value && joinPublic.variables.value === c.course_id"
+                  @click="handleJoinPublic(c.course_id)"
+                >
                   Вступить
                 </n-button>
               </template>
@@ -67,8 +73,8 @@
       </n-tab-pane>
     </n-tabs>
 
-    <n-modal v-model:show="showCreate" preset="card" title="Новый курс" style="max-width: 520px">
-      <n-form :model="form" @submit.prevent="handleCreate">
+    <n-modal v-model:show="showCreate" :mask-closable="!create.isPending.value" :close-on-esc="!create.isPending.value" :closable="!create.isPending.value" preset="card" title="Новый курс" style="max-width: 520px">
+      <n-form :model="form" :disabled="saving" @submit.prevent="handleCreate">
         <n-form-item label="Название">
           <n-input v-model:value="form.title" placeholder="Название курса" />
         </n-form-item>
@@ -87,9 +93,9 @@
       </n-form>
     </n-modal>
 
-    <n-modal v-model:show="showJoin" preset="card" title="Вступить по коду" style="max-width: 420px">
+    <n-modal v-model:show="showJoin" :mask-closable="!joinCode.isPending.value" :close-on-esc="!joinCode.isPending.value" :closable="!joinCode.isPending.value" preset="card" title="Вступить по коду" style="max-width: 420px">
       <n-space vertical>
-        <n-input v-model:value="code" placeholder="Код приглашения" />
+        <n-input v-model:value="code" :disabled="saving" placeholder="Код приглашения" @keyup.enter="handleJoinCode" />
         <n-button type="primary" :loading="joinCode.isPending.value" :disabled="!code.trim()" @click="handleJoinCode">
           Вступить
         </n-button>
@@ -105,6 +111,7 @@ import { useMessage } from 'naive-ui'
 import { refDebounced } from '@vueuse/core'
 import { useAuthStore } from '@/shared/auth/store'
 import { errMessage } from '@/shared/api/unwrap'
+import { useOfflineStatus } from '@/shared/api/connection'
 import {
   useCoursesQuery,
   usePublicCoursesQuery,
@@ -116,21 +123,27 @@ import {
 const PAGE_SIZE = 12
 const router = useRouter()
 const message = useMessage()
-const me = useAuthStore().user
+const auth = useAuthStore()
+const offline = useOfflineStatus()
 
 const tab = ref('mine')
+watch(offline, (unavailable) => { if (unavailable) tab.value = 'mine' })
 const mine = useCoursesQuery()
 
 const searchInput = ref('')
 const search = refDebounced(searchInput, 300)
 const page = ref(0)
-watch(search, () => (page.value = 0))
-const catalog = usePublicCoursesQuery(search, page, PAGE_SIZE)
+watch(search, () => { page.value = 0 }, { flush: 'sync' })
+const catalog = usePublicCoursesQuery(search, page, PAGE_SIZE, computed(() => tab.value === 'catalog'))
 const totalPages = computed(() => Math.ceil((catalog.data.value?.total ?? 0) / PAGE_SIZE))
+watch(catalog.data, (data) => {
+  if (data && page.value >= totalPages.value) page.value = Math.max(0, totalPages.value - 1)
+})
 
 const create = useCreateCourseMutation()
 const joinCode = useJoinByCodeMutation()
 const joinPublic = useJoinPublicMutation()
+const saving = computed(() => create.isPending.value || joinCode.isPending.value || joinPublic.isPending.value)
 
 const showCreate = ref(false)
 const showJoin = ref(false)
@@ -138,8 +151,10 @@ const code = ref('')
 const form = reactive({ title: '', description: '', public: false, visibility: true })
 
 const handleCreate = () => {
+  const title = form.title.trim()
+  if (offline.value || saving.value || !title) return
   create.mutate(
-    { ...form, title: form.title.trim() },
+    { ...form, title },
     {
       onSuccess: (c) => {
         message.success('Курс создан')
@@ -153,7 +168,9 @@ const handleCreate = () => {
 }
 
 const handleJoinCode = () => {
-  joinCode.mutate(code.value.trim(), {
+  const inviteCode = code.value.trim()
+  if (offline.value || saving.value || !inviteCode) return
+  joinCode.mutate(inviteCode, {
     onSuccess: (r) => {
       message.success('Вы вступили в курс')
       showJoin.value = false
@@ -165,7 +182,8 @@ const handleJoinCode = () => {
   })
 }
 
-const handleJoinPublic = (id: string) => {
+const handleJoinPublic = (id?: string) => {
+  if (offline.value || saving.value || !id) return
   joinPublic.mutate(id, {
     onSuccess: () => {
       message.success('Вы вступили в курс')

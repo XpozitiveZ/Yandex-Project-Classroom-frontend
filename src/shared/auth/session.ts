@@ -1,4 +1,4 @@
-import { useAuthStore } from '@/shared/auth/store'
+import { useAuthStore, type User } from '@/shared/auth/store'
 
 const STORAGE_KEY = 'classroom_auth'
 
@@ -12,8 +12,12 @@ export function restoreSession() {
     if (!stored) return
 
     const session = JSON.parse(stored)
-    if (session?.accessToken && session.refreshToken && session.user) {
+    if (typeof session?.accessToken === 'string' && session.accessToken &&
+        typeof session.refreshToken === 'string' && session.refreshToken &&
+        typeof session.user?.user_id === 'string' && session.user.user_id) {
       useAuthStore().setTokens(session.accessToken, session.refreshToken, session.user)
+    } else {
+      clearSession()
     }
   } catch {
     clearSession()
@@ -23,7 +27,7 @@ export function restoreSession() {
 /**
  * Сохраняет сессию в localStorage
  */
-export function saveSession(accessToken: string, refreshToken: string, user: any) {
+export function saveSession(accessToken: string, refreshToken: string, user: User) {
   try {
     localStorage.setItem(
       STORAGE_KEY,

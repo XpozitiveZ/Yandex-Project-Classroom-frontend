@@ -8,3 +8,4 @@ src/shared/api/types.gen.ts
 src/shared/api/openapi3.json
 dist/
 .DS_Store
+*.code-workspace

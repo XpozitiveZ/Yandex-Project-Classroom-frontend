@@ -29,10 +29,10 @@
           <n-divider />
 
           <n-space>
-            <n-button @click="toggleEdit" :type="isEditing ? 'default' : 'primary'">
+            <n-button @click="toggleEdit" :disabled="saving" :type="isEditing ? 'default' : 'primary'">
               {{ isEditing ? 'Отменить' : 'Редактировать' }}
             </n-button>
-            <n-button @click="handleLogout" type="error" :loading="logoutPending">
+            <n-button @click="handleLogout" type="error">
               Выйти
             </n-button>
           </n-space>
@@ -41,9 +41,9 @@
 
       <!-- Форма редактирования -->
       <n-card v-if="isEditing" title="Редактирование профиля">
-        <n-form :model="editForm" :rules="editRules" ref="editFormRef" size="medium">
+        <n-form ref="editFormRef" :model="editForm" :rules="editRules" :disabled="saving" size="medium" @submit.prevent="handleSaveProfile">
           <n-form-item label="Email" path="email">
-            <n-input v-model:value="editForm.email" type="email" disabled />
+            <n-input v-model:value="editForm.email" disabled />
           </n-form-item>
 
           <n-form-item label="Имя" path="first_name">
@@ -55,10 +55,10 @@
           </n-form-item>
 
           <n-space>
-            <n-button type="primary" @click="handleSaveProfile" :loading="updatePending">
+            <n-button type="primary" attr-type="submit" :loading="saving">
               Сохранить
             </n-button>
-            <n-button @click="toggleEdit">Отменить</n-button>
+            <n-button :disabled="saving" @click="toggleEdit">Отменить</n-button>
           </n-space>
         </n-form>
       </n-card>
@@ -79,18 +79,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { useMessage } from 'naive-ui'
+import { computed, onScopeDispose, ref } from 'vue'
+import { useMessage, type FormInst, type FormRules } from 'naive-ui'
+import { errMessage } from '@/shared/api/unwrap'
 import { useAuthStore } from '@/shared/auth/store'
-import { useLogoutMutation, useUpdateProfileMutation } from '@/features/auth/queries'
+import { useLogout, useUpdateProfileMutation } from '@/features/auth/queries'
 
-const router = useRouter()
 const message = useMessage()
 const authStore = useAuthStore()
 
 const isEditing = ref(false)
-const editFormRef = ref()
+const editFormRef = ref<FormInst>()
 
 const editForm = ref({
   email: authStore.user?.email || '',
@@ -98,7 +97,7 @@ const editForm = ref({
   last_name: authStore.user?.last_name || '',
 })
 
-const editRules = {
+const editRules: FormRules = {
   email: [
     { required: true, message: 'Email обязателен', trigger: 'blur' },
     { type: 'email', message: 'Некорректный email', trigger: 'blur' },
@@ -111,56 +110,44 @@ const editRules = {
   ],
 }
 
-const { mutate: logoutMutate, isPending: logoutPending } = useLogoutMutation()
+const handleLogout = useLogout()
 const { mutate: updateProfile, isPending: updatePending } = useUpdateProfileMutation()
+const validating = ref(false)
+const saving = computed(() => validating.value || updatePending.value)
+let active = true
+onScopeDispose(() => { active = false })
 
 const toggleEdit = () => {
+  if (saving.value) return
   isEditing.value = !isEditing.value
-  if (!isEditing.value) {
+  if (isEditing.value) {
     editForm.value = {
-      email: authStore.user?.email || '',
-      first_name: authStore.user?.first_name || '',
-      last_name: authStore.user?.last_name || '',
+      email: authStore.user?.email ?? '',
+      first_name: authStore.user?.first_name ?? '',
+      last_name: authStore.user?.last_name ?? '',
     }
   }
 }
 
 const handleSaveProfile = async () => {
+  if (saving.value || !editFormRef.value) return
+  validating.value = true
   try {
-    await editFormRef.value?.validate()
-    updateProfile(
-      {
-        first_name: editForm.value.first_name,
-        last_name: editForm.value.last_name,
+    await editFormRef.value.validate()
+    if (!active) return
+    const { first_name, last_name } = editForm.value
+    updateProfile({ first_name, last_name }, {
+      onSuccess: () => {
+        message.success('Профиль обновлён')
+        isEditing.value = false
       },
-      {
-        onSuccess: () => {
-          message.success('Профиль обновлён')
-          isEditing.value = false
-        },
-        onError: () => {
-          message.error('Ошибка при обновлении профиля')
-        },
-      }
-    )
-  } catch (err) {
-    // Ошибки валидации уже показаны
+      onError: (error) => message.error(errMessage(error, 'Не удалось обновить профиль')),
+    })
+  } catch {
+    // Ошибки валидации отображаются в форме.
+  } finally {
+    validating.value = false
   }
-}
-
-const handleLogout = () => {
-  logoutMutate(undefined, {
-    onSuccess: () => {
-      message.success('Вы вышли из системы')
-      router.push('/auth/login')
-    },
-    onError: () => {
-      // Даже если логаут на сервере не удался, очищаем локально
-      authStore.clearTokens()
-      message.warning('Вышли из системы (локально)')
-      router.push('/auth/login')
-    },
-  })
 }
 </script>
 

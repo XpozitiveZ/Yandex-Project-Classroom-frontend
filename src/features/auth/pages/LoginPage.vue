@@ -5,13 +5,12 @@
         <n-text type="info" depth="3">Classroom LMS</n-text>
       </template>
 
-      <n-form ref="formRef" :model="form" :rules="rules" size="large">
+      <n-form ref="formRef" :model="form" :rules="rules" :disabled="submitting" size="large" @submit.prevent="handleSubmit">
         <n-form-item label="Email" path="email">
           <n-input
             v-model:value="form.email"
-            type="email"
+            :input-props="{ inputmode: 'email', autocomplete: 'email' }"
             placeholder="your@email.com"
-            @keyup.enter="handleSubmit"
           />
         </n-form-item>
 
@@ -21,7 +20,6 @@
             type="password"
             placeholder="Введите пароль"
             show-password-on="mousedown"
-            @keyup.enter="handleSubmit"
           />
         </n-form-item>
 
@@ -29,8 +27,8 @@
           type="primary"
           block
           size="large"
-          :loading="isPending"
-          @click="handleSubmit"
+          attr-type="submit"
+          :loading="submitting"
         >
           Войти
         </n-button>
@@ -40,13 +38,13 @@
 
       <n-space horizontal style="justify-content: center">
         <n-text depth="3">Нет аккаунта?</n-text>
-        <n-button text tag="a" href="/auth/register" type="primary">
+        <n-button text type="primary" :disabled="submitting" @click="router.push('/auth/register')">
           Зарегистрироваться
         </n-button>
       </n-space>
 
       <n-alert v-if="error" type="error" title="Ошибка входа" closable style="margin-top: 16px">
-        Неверный email или пароль
+        {{ loginErrorMessage(error) }}
       </n-alert>
     </n-card>
   </div>
@@ -55,20 +53,22 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { useMessage } from 'naive-ui'
+import { useMessage, type FormInst, type FormRules } from 'naive-ui'
+import { ApiError, errMessage } from '@/shared/api/unwrap'
 import { useLoginMutation } from '../queries'
 
 const router = useRouter()
 const route = useRoute()
 const message = useMessage()
-const formRef = ref()
+const formRef = ref<FormInst>()
+const submitting = ref(false)
 
 const form = ref({
   email: '',
   password: '',
 })
 
-const rules = {
+const rules: FormRules = {
   email: [
     {
       required: true,
@@ -95,31 +95,29 @@ const rules = {
   ],
 }
 
-const { mutateAsync: login, isPending, error } = useLoginMutation()
+const { mutateAsync: login, error, reset } = useLoginMutation()
+const loginErrorMessage = (error: Error) =>
+  error instanceof ApiError && error.status === 401 ? 'Неверный email или пароль' : errMessage(error)
 
 const handleSubmit = async () => {
-  if (isPending.value) return
+  if (submitting.value || !formRef.value) return
+  submitting.value = true
+  reset()
   try {
-    await formRef.value?.validate()
+    await formRef.value.validate()
+    const redirect = route.query.redirect
+    const target = typeof redirect === 'string' && redirect.startsWith('/') &&
+      !redirect.startsWith('//') && !router.resolve(redirect).meta.requiresGuest
+      ? redirect
+      : '/courses'
+    await login({ ...form.value })
+    await router.replace(target)
+    message.success('Вы вошли в систему')
   } catch {
-    return // Ошибки показаны в форме.
+    // Ошибки запроса и валидации отображаются в форме.
+  } finally {
+    submitting.value = false
   }
-
-  const redirect = route.query.redirect
-  const target = typeof redirect === 'string' && redirect.startsWith('/') &&
-    !redirect.startsWith('//') && !router.resolve(redirect).meta.requiresGuest
-    ? redirect
-    : '/courses'
-
-  try {
-    await login(form.value)
-  } catch {
-    message.error('Не удалось войти')
-    return
-  }
-
-  await router.replace(target)
-  message.success('Вы вошли в систему')
 }
 </script>
 

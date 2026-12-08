@@ -4,6 +4,9 @@ import { VueQueryPlugin, QueryClient } from '@tanstack/vue-query'
 import router from './router'
 import { restoreSession } from '@/shared/auth/session'
 import { setupApiInterceptors } from '@/shared/api/interceptors'
+import { isConnectionError } from '@/shared/api/connection'
+import { offlineUser } from '@/shared/offline/courses'
+import { hydrateOfflineCourses } from './hydrateOfflineCourses'
 import App from './App.vue'
 import './styles/global.css'
 
@@ -12,15 +15,12 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 5 * 60 * 1000,
       gcTime: 60 * 60 * 1000,
-      retry: (failureCount, error: unknown) => {
-        const status = (error as { status?: number })?.status
-        if (status && [401, 403, 404].includes(status)) return false
-        return failureCount < 3
-      },
-      networkMode: 'offlineFirst',
+      retry: (failureCount, error) => navigator.onLine && failureCount < 2 && isConnectionError(error),
+      networkMode: 'always',
+      refetchOnReconnect: 'always',
     },
     mutations: {
-      networkMode: 'offlineFirst',
+      networkMode: 'always',
     },
   },
 })
@@ -30,6 +30,8 @@ app.use(createPinia())
 restoreSession()
 setupApiInterceptors(router)
 app.use(VueQueryPlugin, { queryClient })
-app.use(router)
 
-app.mount('#app')
+void hydrateOfflineCourses(queryClient, offlineUser()).catch(() => undefined).then(() => {
+  app.use(router)
+  app.mount('#app')
+})

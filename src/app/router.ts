@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { useAuthStore } from '@/shared/auth/store'
+import { setupRouteGuards } from '@/shared/auth/guards'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -58,18 +58,6 @@ const router = createRouter({
 })
 
 // Сессия восстанавливается в main.ts до установки роутера.
-router.beforeEach((to) => {
-  const authStore = useAuthStore()
-
-  // Защита маршрутов требующих авторизации
-  if (to.meta.requiresAuth && !authStore.isAuthenticated) {
-    return { name: 'login', query: { redirect: to.fullPath } }
-  }
-
-  // Защита маршрутов только для гостей
-  if (to.meta.requiresGuest && authStore.isAuthenticated) {
-    return { name: 'courses' }
-  }
-})
+setupRouteGuards(router)
 
 export default router

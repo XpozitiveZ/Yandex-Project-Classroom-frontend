@@ -16,5 +16,7 @@ export function unwrap<T>(res: { data?: T; error?: unknown; response: Response }
   return res.data as T
 }
 
-export const errMessage = (e: unknown, fallback = 'Что-то пошло не так') =>
-  e instanceof Error && e.message ? e.message : fallback
+export function errMessage(error: unknown, fallback = 'Что-то пошло не так') {
+  if (error instanceof TypeError) return 'Нет связи с сервером. Проверьте подключение и повторите попытку.'
+  return error instanceof Error && error.message ? error.message : fallback
+}

@@ -5,11 +5,11 @@
         <n-text type="info" depth="3">Создайте аккаунт</n-text>
       </template>
 
-      <n-form ref="formRef" :model="form" :rules="rules" size="large">
+      <n-form ref="formRef" :model="form" :rules="rules" :disabled="submitting" size="large" @submit.prevent="handleSubmit">
         <n-form-item label="Email" path="email">
           <n-input
             v-model:value="form.email"
-            type="email"
+            :input-props="{ inputmode: 'email', autocomplete: 'email' }"
             placeholder="your@email.com"
           />
         </n-form-item>
@@ -50,8 +50,8 @@
           type="primary"
           block
           size="large"
-          :loading="isPending"
-          @click="handleSubmit"
+          attr-type="submit"
+          :loading="submitting"
         >
           Зарегистрироваться
         </n-button>
@@ -61,13 +61,13 @@
 
       <n-space horizontal style="justify-content: center">
         <n-text depth="3">Уже есть аккаунт?</n-text>
-        <n-button text tag="a" href="/auth/login" type="primary">
+        <n-button text type="primary" :disabled="submitting" @click="router.push('/auth/login')">
           Войти
         </n-button>
       </n-space>
 
       <n-alert v-if="error" type="error" title="Ошибка регистрации" closable style="margin-top: 16px">
-        {{ error }}
+        {{ errMessage(error) }}
       </n-alert>
     </n-card>
   </div>
@@ -76,12 +76,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { useMessage } from 'naive-ui'
+import { useMessage, type FormInst, type FormRules, type FormItemRule } from 'naive-ui'
+import { errMessage } from '@/shared/api/unwrap'
 import { useRegisterMutation } from '../queries'
 
 const router = useRouter()
 const message = useMessage()
-const formRef = ref()
+const formRef = ref<FormInst>()
+const submitting = ref(false)
 
 const form = ref({
   email: '',
@@ -91,14 +93,14 @@ const form = ref({
   password_confirm: '',
 })
 
-const validatePasswordMatch = (_rule: any, value: string) => {
+const validatePasswordMatch = (_rule: FormItemRule, value: string) => {
   if (value !== form.value.password) {
     return Promise.reject(new Error('Пароли не совпадают'))
   }
   return Promise.resolve()
 }
 
-const rules = {
+const rules: FormRules = {
   email: [
     {
       required: true,
@@ -150,30 +152,22 @@ const rules = {
   ],
 }
 
-const { mutate: register, isPending, error } = useRegisterMutation()
+const { mutateAsync: register, error, reset } = useRegisterMutation()
 
 const handleSubmit = async () => {
+  if (submitting.value || !formRef.value) return
+  submitting.value = true
+  reset()
   try {
-    await formRef.value?.validate()
-    register(
-      {
-        email: form.value.email,
-        first_name: form.value.first_name,
-        last_name: form.value.last_name,
-        password: form.value.password,
-      },
-      {
-        onSuccess: () => {
-          message.success('Аккаунт создан! Теперь войдите.')
-          router.push('/auth/login')
-        },
-        onError: () => {
-          message.error('Ошибка при регистрации')
-        },
-      }
-    )
-  } catch (err) {
-    // Ошибки валидации уже показаны
+    await formRef.value.validate()
+    const { email, first_name, last_name, password } = form.value
+    await register({ email, first_name, last_name, password })
+    await router.replace('/auth/login')
+    message.success('Аккаунт создан. Теперь войдите.')
+  } catch {
+    // Ошибки запроса и валидации отображаются в форме.
+  } finally {
+    submitting.value = false
   }
 }
 </script>
