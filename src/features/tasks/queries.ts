@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, type Ref } from 'vue'
 import { apiClient } from '@/shared/api'
 import { getCourseTasks, getStudentStatuses } from '@/shared/api/course-data'
-import { refreshQueries, refreshQueriesAfter, useSessionMutation } from '@/shared/api/queries'
+import { refreshQueriesAfter, useSessionMutation } from '@/shared/api/queries'
 import { ApiError, unwrap } from '@/shared/api/unwrap'
 import { useAuthStore } from '@/shared/auth/store'
 import { mergeById, offlineUser, overlayCompletion, queueCompletion, syncCompletion, updateSavedCourse, withOffline } from '@/shared/offline/courses'
@@ -169,54 +169,6 @@ export const useDeleteTaskMutation = () => {
         if (snapshot.labs) delete snapshot.labs[taskId]
       })
       return refreshQueriesAfter(qc, persist, { queryKey: [...taskKeys.lists, courseId] })
-    },
-  })
-}
-
-export const useSubmitTaskMutation = () => {
-  const qc = useQueryClient()
-  const auth = useAuthStore()
-  const lists = (courseId: string): QueryFilters => ({ ...studentTaskLists, queryKey: [...taskKeys.lists, courseId] })
-
-  return useSessionMutation({
-    mutationFn: async ({ courseId: _courseId, ...body }: Schemas['SubmitTaskRequest'] & { courseId: string }) =>
-      unwrap(await apiClient.POST('/tasks/task/submit', { body })),
-    onSuccess: async (submission, { courseId, task_id, answer_text }) => {
-      const sessionId = auth.sessionId
-      const filters = lists(courseId)
-      const applySubmission = (tasks: TaskListItem[]) => tasks.map(task => task.task_id === task_id
-        ? { ...task, ...submission, answer_text, completed: submission.submission_status === 'accepted' }
-        : task)
-      await qc.cancelQueries(filters)
-      if (auth.sessionId !== sessionId) return
-      await updateSavedCourse(courseId, snapshot => { snapshot.tasks = applySubmission(snapshot.tasks) })
-      if (auth.sessionId !== sessionId) return
-      qc.setQueriesData<TaskListItem[]>(filters, tasks => tasks && applySubmission(tasks))
-      await qc.invalidateQueries({ ...filters, refetchType: 'none' })
-    },
-    onError: (error, { courseId }) => {
-      if (error instanceof ApiError && error.status === 409) return refreshQueries(qc, lists(courseId))
-    },
-  })
-}
-
-export const useReviewTaskMutation = () => {
-  const qc = useQueryClient()
-  const reload = (taskId: string) => refreshQueries(qc, { queryKey: taskKeys.statuses(taskId) })
-  return useSessionMutation({
-    mutationFn: async ({ courseId: _courseId, ...body }: Schemas['ReviewTaskRequest'] & { courseId: string }) =>
-      unwrap(await apiClient.PATCH('/tasks/task/review', { body })),
-    onSuccess: (submission, { courseId, task_id, student_id }) => {
-      const persist = () => updateSavedCourse(courseId, snapshot => {
-        const statuses = snapshot.statuses?.[task_id]
-        if (statuses && snapshot.statuses) snapshot.statuses[task_id] = statuses.map(status => status.student_id === student_id
-          ? { ...status, ...submission, completed: submission.submission_status === 'accepted' }
-          : status)
-      })
-      return refreshQueriesAfter(qc, persist, { queryKey: taskKeys.statuses(task_id) })
-    },
-    onError: (error, { task_id }) => {
-      if (error instanceof ApiError && error.status === 409) return reload(task_id)
     },
   })
 }

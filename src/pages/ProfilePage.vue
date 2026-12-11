@@ -42,20 +42,20 @@
       <!-- Форма редактирования -->
       <n-card v-if="isEditing" title="Редактирование профиля">
         <n-form ref="editFormRef" :model="editForm" :rules="editRules" :disabled="saving" size="medium" @submit.prevent="handleSaveProfile">
-          <n-form-item label="Email" path="email">
+          <n-form-item label="Email">
             <n-input v-model:value="editForm.email" disabled />
           </n-form-item>
 
           <n-form-item label="Имя" path="first_name">
-            <n-input v-model:value="editForm.first_name" />
+            <n-input v-model:value="editForm.first_name" :input-props="{ 'aria-label': 'Имя' }" />
           </n-form-item>
 
           <n-form-item label="Фамилия" path="last_name">
-            <n-input v-model:value="editForm.last_name" />
+            <n-input v-model:value="editForm.last_name" :input-props="{ 'aria-label': 'Фамилия' }" />
           </n-form-item>
 
           <n-space>
-            <n-button type="primary" attr-type="submit" :loading="saving">
+            <n-button type="primary" attr-type="submit" :disabled="!hasChanges" :loading="saving">
               Сохранить
             </n-button>
             <n-button :disabled="saving" @click="toggleEdit">Отменить</n-button>
@@ -97,16 +97,23 @@ const editForm = ref({
   last_name: authStore.user?.last_name || '',
 })
 
+const changes = computed(() => {
+  const updated: { first_name?: string; last_name?: string } = {}
+  for (const field of ['first_name', 'last_name'] as const) {
+    const value = editForm.value[field].trim()
+    if (value !== (authStore.user?.[field].trim() ?? '')) updated[field] = value
+  }
+  return updated
+})
+const hasChanges = computed(() => Object.keys(changes.value).length > 0)
+const validName = (value: string | undefined) => value === undefined || (value.length > 0 && [...value].length <= 100)
+
 const editRules: FormRules = {
-  email: [
-    { required: true, message: 'Email обязателен', trigger: 'blur' },
-    { type: 'email', message: 'Некорректный email', trigger: 'blur' },
-  ],
   first_name: [
-    { required: true, message: 'Имя обязательно', trigger: 'blur' },
+    { validator: () => validName(changes.value.first_name), message: 'Введите имя длиной от 1 до 100 символов', trigger: 'blur' },
   ],
   last_name: [
-    { required: true, message: 'Фамилия обязательна', trigger: 'blur' },
+    { validator: () => validName(changes.value.last_name), message: 'Введите фамилию длиной от 1 до 100 символов', trigger: 'blur' },
   ],
 }
 
@@ -130,13 +137,12 @@ const toggleEdit = () => {
 }
 
 const handleSaveProfile = async () => {
-  if (saving.value || !editFormRef.value) return
+  if (saving.value || !editFormRef.value || !hasChanges.value) return
   validating.value = true
   try {
     await editFormRef.value.validate()
     if (!active) return
-    const { first_name, last_name } = editForm.value
-    updateProfile({ first_name, last_name }, {
+    updateProfile(changes.value, {
       onSuccess: () => {
         message.success('Профиль обновлён')
         isEditing.value = false

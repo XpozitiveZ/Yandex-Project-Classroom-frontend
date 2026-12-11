@@ -9,10 +9,10 @@
         <n-button text @click="router.push(`/lessons/${task.data.value.lesson_id}`)">← К уроку</n-button>
         <n-space justify="space-between" align="start" style="margin-top: 8px">
           <n-h1 style="margin: 0">{{ task.data.value.title }}</n-h1>
-          <n-space v-if="isTeacher">
+          <n-space v-if="isTeacher && !isTextTask">
             <n-button :disabled="offline || del.isPending.value" @click="openEdit">Редактировать</n-button>
             <n-popconfirm @positive-click="handleDelete">
-              <template #trigger><n-button type="error" ghost :loading="del.isPending.value" :disabled="offline || update.isPending.value || review.isPending.value || grade.isPending.value">Удалить</n-button></template>
+              <template #trigger><n-button type="error" ghost :loading="del.isPending.value" :disabled="offline || update.isPending.value || grade.isPending.value">Удалить</n-button></template>
               Удалить задание?
             </n-popconfirm>
           </n-space>
@@ -26,35 +26,15 @@
           {{ errMessage(course.error.value ?? myTasks.error.value) }}
           <n-button v-if="myTasks.isError.value" text type="primary" @click="myTasks.refetch()">Повторить</n-button>
         </n-alert>
-        <lab-task-panel v-if="isLabTask && course.isSuccess.value" :task-id="id" :course-id="courseId" :is-teacher="isTeacher"
+        <lab-task-panel v-if="isLabTask && course.isSuccess.value" ref="labPanel" :task-id="id" :course-id="courseId" :is-teacher="isTeacher"
           :completed="completed" :score="myTask?.score" :max-score="myTask?.max_score ?? task.data.value.max_score"
-          :student-name="studentName" :disabled="del.isPending.value" />
+          :students="students.data.value ?? []" :student-name="studentName" :disabled="del.isPending.value" />
         <n-card v-else-if="studentView && !isLabTask" style="margin-top: 16px">
           <n-spin :show="myTasks.isLoading.value">
-            <n-space v-if="myTask && isTextTask" vertical>
-              <n-tag :type="mySubmissionTag.type">{{ mySubmissionTag.label }}</n-tag>
-              <form v-if="canEditAnswer" @submit.prevent="sendAnswer">
-                <n-form-item
-                  label="Ваш ответ"
-                  :validation-status="answerTooLong ? 'error' : undefined"
-                  :feedback="answerTooLong ? `Сократите ответ до ${answerLimit} символов` : undefined"
-                >
-                  <n-input
-                    v-model:value="answerText"
-                    type="textarea"
-                    :rows="6"
-                    :input-props="{ 'aria-label': 'Ваш ответ' }"
-                    :disabled="submit.isPending.value"
-                  />
-                </n-form-item>
-                <n-space align="center">
-                  <n-button attr-type="submit" type="primary" :loading="submit.isPending.value" :disabled="!canSubmit">
-                    {{ myTask.submission_status === 'returned' ? 'Сдать повторно' : 'Сдать' }}
-                  </n-button>
-                  <n-text v-if="offline" depth="3">Для сдачи нужна связь с сервером</n-text>
-                </n-space>
-              </form>
-              <div v-else-if="myTask.answer_text" class="content">{{ myTask.answer_text }}</div>
+            <n-space v-if="isTextTask" vertical>
+              <n-text depth="3">Сдача текстовых заданий недоступна</n-text>
+              <n-tag v-if="myTask" :type="mySubmissionTag.type">{{ mySubmissionTag.label }}</n-tag>
+              <div v-if="myTask?.answer_text" class="content">{{ myTask.answer_text }}</div>
             </n-space>
             <n-space v-else-if="myTask" align="center" justify="space-between">
               <n-tag :type="completed ? 'success' : 'default'">{{ completed ? 'Выполнено' : 'Не выполнено' }}</n-tag>
@@ -69,6 +49,7 @@
 
         <template v-if="isTeacher">
           <n-h2 style="margin-top: 24px">{{ isLabTask ? 'Итоговые оценки' : isTextTask ? 'Ответы студентов' : 'Статусы студентов' }}</n-h2>
+          <n-text v-if="isTextTask" depth="3">Текстовые ответы доступны для просмотра</n-text>
           <n-spin :show="statuses.isLoading.value">
             <n-alert v-if="statuses.isError.value" type="error" title="Не удалось загрузить статусы">
               {{ errMessage(statuses.error.value) }}
@@ -83,29 +64,16 @@
                       {{ submissionTag(s.submission_status).label }}
                     </n-tag>
                     <div v-if="s.answer_text" class="content">{{ s.answer_text }}</div>
-                    <n-space v-if="s.submission_status === 'submitted' && s.submission_version">
-                      <n-button
-                        size="small"
-                        type="success"
-                        :disabled="!canReview"
-                        :loading="isReviewing(s.student_id, true)"
-                        @click="reviewAnswer(s, true)"
-                      >Принять</n-button>
-                      <n-button
-                        size="small"
-                        :disabled="!canReview"
-                        :loading="isReviewing(s.student_id, false)"
-                        @click="reviewAnswer(s, false)"
-                      >Вернуть на доработку</n-button>
-                    </n-space>
                   </n-space>
                 </n-thing>
                 <n-thing v-else :title="studentName(s.student_id)" />
                 <template #suffix>
-                  <n-space v-if="!isTextTask || gradeLimit(s) !== undefined" align="center" size="small">
-                    <n-tag v-if="!isTextTask" :type="s.completed ? 'success' : 'default'" size="small">
+                  <n-space v-if="!isTextTask" align="center" size="small">
+                    <n-tag :type="s.completed ? 'success' : 'default'" size="small">
                       {{ s.completed ? 'Выполнено' : 'Не выполнено' }}
                     </n-tag>
+                    <n-button v-if="isLabTask && labPanel" size="small" :aria-label="`Попытки студента ${studentName(s.student_id)}`"
+                      @click="labPanel?.showAttemptsFor(s.student_id)">Попытки</n-button>
                     <template v-if="gradeLimit(s) !== undefined">
                       <n-text>{{ scoreLabel(s.score, gradeLimit(s)) }}</n-text>
                       <n-button size="small" :disabled="offline || grade.isPending.value || del.isPending.value" @click="openGrade(s)">
@@ -166,8 +134,6 @@ import {
   useTasksQuery,
   useStudentStatusesQuery,
   useChangeStatusMutation,
-  useSubmitTaskMutation,
-  useReviewTaskMutation,
   useGradeTaskMutation,
   useUpdateTaskMutation,
   useDeleteTaskMutation,
@@ -195,6 +161,7 @@ const completed = computed(() => myTask.value?.completed === true)
 const taskType = computed(() => myTask.value?.task_type ?? task.data.value?.task_type)
 const isTextTask = computed(() => taskType.value === 'text')
 const isLabTask = computed(() => taskType.value === 'lab')
+const labPanel = ref<InstanceType<typeof LabTaskPanel>>()
 
 const statuses = useStudentStatusesQuery(id, courseId, isTeacher)
 const students = useCourseStudentsQuery(courseId, isTeacher)
@@ -206,8 +173,6 @@ const studentName = (id: string) => {
 }
 
 const change = useChangeStatusMutation()
-const submit = useSubmitTaskMutation()
-const review = useReviewTaskMutation()
 const update = useUpdateTaskMutation()
 const del = useDeleteTaskMutation()
 const grade = useGradeTaskMutation()
@@ -219,48 +184,7 @@ const gradeForm = reactive({ student_id: '', score: null as number | null, compl
 const gradeLimit = (status: TaskStatus) => status.max_score ?? task.data.value?.max_score
 const canSaveGrade = computed(() => isTeacher.value && !offline.value && !grade.isPending.value && !del.isPending.value &&
   gradeForm.score !== null && Number.isInteger(gradeForm.score) && gradeForm.score >= 0 && gradeForm.score <= gradeForm.limit)
-const answerDraft = ref<string | null>(null)
-const answerText = computed({
-  get: () => answerDraft.value ?? myTask.value?.answer_text ?? '',
-  set: (value: string) => { answerDraft.value = value },
-})
-const answerLimit = 10_000
-const answerTooLong = computed(() => [...answerText.value].length > answerLimit)
 const mySubmissionTag = computed(() => submissionTag(myTask.value?.submission_status))
-const canEditAnswer = computed(() => !!myTask.value &&
-  (!myTask.value.submission_status || myTask.value.submission_status === 'returned'))
-const canSubmit = computed(() => !offline.value && canEditAnswer.value && myTasks.isSuccess.value &&
-  !myTasks.isFetching.value && !submit.isPending.value && !!answerText.value.trim() && !answerTooLong.value)
-const canReview = computed(() => !offline.value && statuses.isSuccess.value && !statuses.isFetching.value &&
-  !review.isPending.value && !del.isPending.value)
-
-const showSubmissionError = (error: unknown) => {
-  message.error(error instanceof ApiError && error.status === 409
-    ? 'Статус ответа изменился. Проверьте текущее состояние задания.'
-    : errMessage(error))
-}
-
-const sendAnswer = () => {
-  if (!isTextTask.value || !canSubmit.value) return
-  submit.mutate({ courseId: courseId.value, task_id: id.value, answer_text: answerText.value }, {
-    onSuccess: () => {
-      answerDraft.value = null
-      message.success('Ответ сдан')
-    },
-    onError: showSubmissionError,
-  })
-}
-
-const isReviewing = (studentId: string, accepted: boolean) => review.isPending.value &&
-  review.variables.value?.student_id === studentId && review.variables.value?.accepted === accepted
-
-const reviewAnswer = (status: TaskStatus, accepted: boolean) => {
-  if (!isTextTask.value || !canReview.value || status.submission_status !== 'submitted' || !status.submission_version) return
-  review.mutate({ courseId: courseId.value, task_id: id.value, student_id: status.student_id, submission_version: status.submission_version, accepted }, {
-    onSuccess: () => message.success(accepted ? 'Ответ принят' : 'Ответ возвращён на доработку'),
-    onError: showSubmissionError,
-  })
-}
 
 const toggle = () => {
   if (!myTask.value || !isCheckboxTask(taskType.value) || change.isPending.value) return
@@ -314,7 +238,7 @@ const saveGrade = () => {
 }
 
 const handleDelete = () => {
-  if (offline.value || del.isPending.value || update.isPending.value || review.isPending.value || grade.isPending.value) return
+  if (offline.value || del.isPending.value || update.isPending.value || grade.isPending.value) return
   const lid = task.data.value?.lesson_id
   del.mutate({ courseId: courseId.value, taskId: id.value }, {
     onSuccess: () => {

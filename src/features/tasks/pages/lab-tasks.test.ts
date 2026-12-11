@@ -17,8 +17,9 @@ const course = { course_id: 'course', teacher_id: 'teacher' }
 const lesson = { lesson_id: 'lesson', course_id: course.course_id, title: 'Урок' }
 const task = { ...lesson, task_id: 'lab', title: 'Лабораторная', task_type: 'lab', description: 'Создайте ВМ', max_score: 20 }
 const image = 'ubuntu-cloud.img'
+const workerImage = 'worker.img'
 const template = 'virtual-machines'
-const success = (data: unknown) => ({ data, response: new Response() })
+const success = (data: unknown, status = 200) => ({ data, response: new Response(null, { status }) })
 const conflict = () => ({ error: { error: 'Conflict' }, response: new Response(null, { status: 409 }) })
 const attemptBase = {
   attempt_id: 'attempt', task_id: task.task_id, student_id: 'student', checkpoint_version: 1,
@@ -49,10 +50,10 @@ beforeEach(() => {
       case '/tasks/teacher-tasks': return success({ tasks: [task] })
       case '/tasks/student-tasks': return success({ tasks: [{ ...task, ...grades[0] }] })
       case '/tasks/student-statuses': return success({ statuses: grades })
-      case '/tasks/lab/templates': return success({ templates: [{ id: template, title: 'Virtual Machines', images: [image] }] })
+      case '/tasks/lab/templates': return success({ templates: [{ id: template, title: 'Virtual Machines', images: [image, workerImage] }] })
       case '/tasks/lab': return success({
         template, image, checkpoint_version: checkpoint, network: 'isolated', timeout_seconds: 900,
-        worker_image: 'worker.img', max_score: taskMaximum, provisioning_status: provisioning,
+        worker_image: workerImage, max_score: taskMaximum, provisioning_status: provisioning,
       })
       case '/tasks/lab/attempts': return success({ attempts })
       default: throw new Error(`Unexpected GET ${path}`)
@@ -80,6 +81,17 @@ function chooseFile(selector: string, name: string, content: string) {
   const file = new File([content], name)
   Object.defineProperty(input, 'files', { configurable: true, value: [file] })
   input.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+async function chooseOption(selector: string, label: string) {
+  const control = () => document.querySelector<HTMLElement>(`${selector} .n-base-selection`)
+  await vi.waitFor(() => expect(control()).not.toBeNull())
+  control()!.click()
+  const option = () => Array.from(document.querySelectorAll<HTMLElement>('.n-base-select-option'))
+    .reverse().find(option => option.textContent?.trim() === label)
+  await vi.waitFor(() => expect(option()).toBeDefined())
+  option()!.click()
+  await vi.waitFor(() => expect(control()?.textContent?.trim()).toBe(label))
 }
 
 it('creates a graded lab, resets the checkpoint and lets the teacher set a zero grade', async () => {
@@ -113,12 +125,13 @@ it('creates a graded lab, resets the checkpoint and lets the teacher set a zero 
   expect(button('Создать')?.disabled).toBe(true)
   enter(modal.querySelector<HTMLInputElement>('input[aria-label="Максимальный балл"]')!, '20')
   enter(modal.querySelector<HTMLInputElement>('input[aria-label="Лимит времени в секундах"]')!, '720')
-  enter(modal.querySelector<HTMLInputElement>('input[placeholder="Имя файла из каталога Runner"]')!, 'worker.img')
+  await chooseOption('.n-modal [aria-label="Образ"]', image)
+  await chooseOption('.n-modal [aria-label="Дополнительный образ Worker"]', workerImage)
   await vi.waitFor(() => expect(button('Создать')?.disabled).toBe(false))
   button('Создать')!.click()
   await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/tasks/create', { body: {
     course_id: course.course_id, lesson_id: lesson.lesson_id, title: task.title, description: task.description, task_type: 'lab', max_score: 20,
-    lab: { template, image, worker_image: 'worker.img', network: 'isolated', timeout_seconds: 720, packages: [],
+    lab: { template, image, worker_image: workerImage, network: 'isolated', timeout_seconds: 720, packages: [],
       check_script: 'print("проверка")\n', setup_script: 'echo setup\n' },
   } }))
 
@@ -143,13 +156,40 @@ it('creates a graded lab, resets the checkpoint and lets the teacher set a zero 
   } })
 })
 
+it('filters attempt history by student and status and opens it from the grade list', async () => {
+  const secondRepository = 'https://github.com/student/another-solution'
+  const otherStudentRepository = 'https://github.com/other/cloud-maker'
+  grades.push({ student_id: 'other', completed: false }, { student_id: 'no-attempts', completed: false })
+  attempts = [
+    { ...attemptBase, status: 'queued' },
+    { ...attemptBase, attempt_id: 'older', status: 'passed', repository_url: secondRepository },
+    { ...attemptBase, attempt_id: 'other', status: 'passed', student_id: 'other', repository_url: otherStudentRepository },
+  ]
+  await openPage('teacher', '/tasks/lab')
+  const history = () => wrapper.get('section[aria-label="Попытки студентов"]')
+  const repositories = () => history().findAll('a').map(link => link.attributes('href'))
+  await vi.waitFor(() => expect(repositories()).toEqual([attemptBase.repository_url, secondRepository, otherStudentRepository]))
+  await wrapper.get('button[aria-label="Попытки студента Мария"]').trigger('click')
+  expect(document.activeElement).toBe(history().element)
+  expect(repositories()).toEqual([attemptBase.repository_url, secondRepository])
+
+  await chooseOption('[aria-label="Статус проверки"]', 'В очереди')
+  await vi.waitFor(() => expect(repositories()).toEqual([attemptBase.repository_url]))
+
+  await wrapper.get('button[aria-label="Попытки студента other"]').trigger('click')
+  expect(repositories()).toEqual([otherStudentRepository])
+  await wrapper.get('button[aria-label="Попытки студента no-attempts"]').trigger('click')
+  expect(history().text()).toContain('По выбранным фильтрам попыток нет')
+  expect(repositories()).toEqual([])
+})
+
 it('waits for provisioning, refreshes both endpoints on conflict, and shows attempt score separately from the grade', async () => {
   const repository = attemptBase.repository_url
   const revision = 'a'.repeat(40)
   const attempt: LabAttempt = { ...attemptBase, revision, status: 'queued' }
   provisioning = 'preparing'
   post.mockImplementationOnce(async () => { provisioning = 'not_prepared'; return conflict() })
-    .mockImplementationOnce(async () => { attempts = [attempt]; return success(attempt) })
+    .mockImplementationOnce(async () => { attempts = [attempt]; return success(attempt, 202) })
   await openPage('student', '/tasks/lab')
   await vi.waitFor(() => expect(wrapper.text()).toContain('ВМ не подготовлена'))
   expect(button('Отправить на проверку')).toBeUndefined()
@@ -171,13 +211,15 @@ it('waits for provisioning, refreshes both endpoints on conflict, and shows atte
   await wrapper.get('form').trigger('submit')
   await vi.waitFor(() => expect(wrapper.text()).toContain('В очереди'))
   expect(button('Отправить на проверку')).toBeUndefined()
+  expect(button('Использовать репозиторий')).toBeUndefined()
   expect(post).toHaveBeenLastCalledWith('/tasks/lab/submit', { body: {
     task_id: task.task_id, repository_url: repository, revision, env_file: 'PORT=8080\n',
   } })
 
-  attempts = [{ ...attempt, status: 'running', phase: 'checking', test_number: 1, test_total: 3 }]
+  attempts = [{ ...attempt, status: 'running', phase: 'checking', test_number: 2, test_total: 3 }]
   await qc.invalidateQueries({ queryKey: taskKeys.labAttempts(task.task_id) })
-  await vi.waitFor(() => expect(wrapper.text()).toContain('Тест 1 из 3'))
+  await vi.waitFor(() => expect(wrapper.text()).toContain('Тест 2 из 3'))
+  expect(wrapper.get('[role="progressbar"][aria-label="Доля завершённых тестов"]').attributes('aria-valuenow')).toBe('33')
   grades = [{ student_id: 'student', completed: false, score: 13, max_score: 20 }]
   attempts = [{ ...attempt, status: 'passed', verdict: 'OK', score: 0, max_score: 5, message: 'Диагностика преподавателя' }]
   await qc.invalidateQueries({ queryKey: taskKeys.labAttempts(task.task_id) })
@@ -185,6 +227,15 @@ it('waits for provisioning, refreshes both endpoints on conflict, and shows atte
   expect(wrapper.text()).toContain('Баллы проверки · 0 / 5')
   expect(wrapper.text()).toContain('Не выполнено')
   expect(wrapper.text()).not.toContain('Диагностика преподавателя')
+  expect(wrapper.find('[role="progressbar"][aria-label="Доля завершённых тестов"]').exists()).toBe(false)
+
+  const repositoryField = wrapper.get<HTMLInputElement>('input[aria-label="Публичный репозиторий GitHub"]')
+  await repositoryField.setValue('')
+  button('Использовать репозиторий')!.click()
+  await vi.waitFor(() => expect(repositoryField.element.value).toBe(repository))
+  expect(document.activeElement).toBe(repositoryField.element)
+  expect(wrapper.get<HTMLInputElement>('input[aria-label="SHA коммита"]').element.value).toBe('')
+  expect(post).toHaveBeenCalledTimes(2)
 })
 
 it('updates the maximum score after a rejected attempt to lower it below a saved grade', async () => {

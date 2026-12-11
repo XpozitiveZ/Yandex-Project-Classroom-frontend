@@ -9,8 +9,8 @@ import { requestConnectionCheck, serverUnavailable } from '@/shared/api/connecti
 import App from './App.vue'
 import router from './router'
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-vi.mock('@/shared/api', () => ({ apiClient: { GET: get, POST: post } }))
+const { get, post, patch } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }))
+vi.mock('@/shared/api', () => ({ apiClient: { GET: get, POST: post, PATCH: patch } }))
 
 const success = (data: unknown) => ({ data, response: new Response() })
 const pendingResponse = () => {
@@ -141,5 +141,36 @@ it('deduplicates login and creation, refreshes the course list and logs out with
   } finally {
     wrapper.unmount()
     queryClient.clear()
+  }
+})
+
+it('validates changed profile names and sends only the trimmed changes', async () => {
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  const user = { user_id: 'teacher', email: 'teacher@example.test', first_name: 'Иван', last_name: '', is_superuser: false }
+  auth.setTokens('access', 'refresh', user)
+  patch.mockReset().mockResolvedValue(success({ ...user, first_name: 'Павел' }))
+  await router.push('/profile')
+  const queryClient = new QueryClient()
+  const wrapper = mount(App, { global: { plugins: [pinia, [VueQueryPlugin, { queryClient }], router] } })
+  try {
+    await wrapper.findAll('button').find(button => button.text() === 'Редактировать')!.trigger('click')
+    const form = wrapper.get('form')
+    expect(form.get<HTMLButtonElement>('button[type=submit]').element.disabled).toBe(true)
+    const name = form.get<HTMLInputElement>('input[aria-label="Имя"]')
+    await name.setValue('я'.repeat(101))
+    await form.trigger('submit')
+    await vi.waitFor(() => expect(form.text()).toContain('Введите имя длиной от 1 до 100 символов'))
+    expect(patch).not.toHaveBeenCalled()
+
+    await vi.waitFor(() => expect(name.element.disabled).toBe(false))
+    await name.setValue('  Павел  ')
+    await form.trigger('submit')
+    await vi.waitFor(() => expect(patch).toHaveBeenCalledExactlyOnceWith('/auth/me', { body: { first_name: 'Павел' } }))
+    await vi.waitFor(() => expect(auth.user?.first_name).toBe('Павел'))
+  } finally {
+    wrapper.unmount()
+    queryClient.clear()
+    patch.mockReset()
   }
 })

@@ -35,9 +35,9 @@
           <n-form-item label="Профиль сети" :show-feedback="false">
             <n-select v-model:value="network" aria-label="Профиль сети" :options="networkOptions" :disabled="disabled" :virtual-scroll="false" />
           </n-form-item>
-          <n-form-item label="Дополнительный образ Worker, необязательно" :validation-status="workerImageValid ? undefined : 'error'"
-            :feedback="workerImageValid ? undefined : 'Введите имя файла образа без пути'">
-            <n-input v-model:value="workerImage" placeholder="Имя файла из каталога Runner" :disabled="disabled" />
+          <n-form-item label="Дополнительный образ Worker, необязательно" :show-feedback="false">
+            <n-select v-model:value="workerImage" aria-label="Дополнительный образ Worker" placeholder="Выберите образ"
+              :options="imageOptions" :disabled="disabled" :virtual-scroll="false" clearable />
           </n-form-item>
           <n-form-item label="Лимит времени, секунды" :show-feedback="false">
             <n-input-number v-model:value="timeout" :input-props="{ 'aria-label': 'Лимит времени в секундах' }" :min="1" :max="maxTaskScore"
@@ -69,11 +69,8 @@ const lab = defineModel<LabConfig | null>('lab', { required: true })
 const templateId = ref<LabConfig['template'] | null>(null)
 const image = ref<string | null>(null)
 const network = ref<NonNullable<LabConfig['network']>>('isolated')
-const workerImage = ref('')
+const workerImage = ref<string | null>(null)
 const timeout = ref<number | null>(defaultLabTimeout)
-const workerImageName = computed(() => workerImage.value.trim())
-const workerImageValid = computed(() => !workerImageName.value ||
-  (!/[\\/]/.test(workerImageName.value) && workerImageName.value !== '.' && workerImageName.value !== '..'))
 const packageInput = ref('')
 const checkScript = ref<string | null>()
 const setupScript = ref<string | null>()
@@ -99,6 +96,7 @@ watch(templateOptions, options => {
 
 watch(imageOptions, options => {
   if (!options.some(option => option.value === image.value)) image.value = options.length === 1 ? options[0].value : null
+  if (!options.some(option => option.value === workerImage.value)) workerImage.value = null
 }, { immediate: true })
 
 watch(taskType, type => {
@@ -112,14 +110,14 @@ watchEffect(() => {
   const template = templateId.value
   const check_script = checkScript.value
   if (taskType.value !== 'lab' || !template || !image.value || !check_script?.trim() || setupScript.value === null ||
-    !imageOptions.value.some(option => option.value === image.value) || packageError.value || !workerImageValid.value) {
+    !imageOptions.value.some(option => option.value === image.value) || packageError.value) {
     lab.value = null
     return
   }
   lab.value = {
     template,
     image: image.value,
-    worker_image: workerImageName.value || undefined,
+    worker_image: workerImage.value ?? undefined,
     network: network.value,
     packages: packages.value,
     timeout_seconds: timeout.value ?? defaultLabTimeout,

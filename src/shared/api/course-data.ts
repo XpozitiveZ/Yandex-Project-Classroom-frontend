@@ -23,19 +23,16 @@ export async function getCourseTasks(course_id: string, lesson_id: string | unde
 export async function getCourseStudents(course_id: string, signal?: AbortSignal) {
   const students: components['schemas']['CourseStudent'][] = []
   const limit = 100
-  let index = 0
-  while (true) {
+  for (let index = 0; ; index++) {
     const page = unwrap(await apiClient.GET('/courses/course/students', {
       params: { query: { course_id, index, limit } },
       signal,
     }))
     const items = page.students ?? []
     students.push(...items)
-    const next = page.index ?? index + items.length
-    if (!items.length || next <= index || (page.total === undefined ? items.length < limit : next >= page.total)) {
+    if (!items.length || (page.total === undefined ? items.length < limit : students.length >= page.total)) {
       return students
     }
-    index = next
   }
 }
 

@@ -74,7 +74,7 @@
         <form v-else @submit.prevent="sendLab">
           <n-form-item label="Публичный репозиторий GitHub" :validation-status="repositoryInput && !repositoryUrl ? 'error' : undefined"
             :feedback="repositoryInput && !repositoryUrl ? 'Укажите HTTPS-ссылку на репозиторий GitHub' : 'В репозитории должна быть цель make start.'">
-            <n-input v-model:value="repositoryInput" :input-props="{ 'aria-label': 'Публичный репозиторий GitHub' }"
+            <n-input ref="repositoryField" v-model:value="repositoryInput" :input-props="{ 'aria-label': 'Публичный репозиторий GitHub' }"
               placeholder="https://github.com/user/repository" :disabled="submit.isPending.value" />
           </n-form-item>
           <n-form-item label="SHA коммита, необязательно" :validation-status="revisionValid ? undefined : 'error'"
@@ -90,46 +90,63 @@
       </n-space>
     </n-card>
 
-    <n-card :title="isTeacher ? 'Попытки студентов' : 'Мои попытки'">
-      <template v-if="!offline" #header-extra>
-        <n-button size="small" :loading="attempts.isFetching.value" @click="attempts.refetch()">Обновить</n-button>
-      </template>
-      <n-spin :show="attempts.isLoading.value">
-        <n-alert v-if="attempts.isError.value" type="error" title="Не удалось загрузить попытки">
-          {{ errMessage(attempts.error.value) }}
-        </n-alert>
-        <n-empty v-if="attempts.isSuccess.value && !attempts.data.value?.length" description="Попыток пока нет" />
-        <n-list v-else-if="attempts.data.value?.length" bordered>
-          <n-list-item v-for="(attempt, index) in attempts.data.value" :key="attempt.attempt_id ?? index">
-            <n-space vertical :size="4" class="attempt">
-              <n-space align="center" :size="8">
-                <n-tag :type="attemptTag(attempt).type" size="small">{{ attemptTag(attempt).label }}</n-tag>
-                <n-text v-if="isTeacher && attempt.student_id" strong>{{ studentName(attempt.student_id) }}</n-text>
-                <n-text v-if="attempt.submitted_at" depth="3">{{ formatDate(attempt.submitted_at) }}</n-text>
+    <section ref="attemptHistory" tabindex="-1" :aria-label="isTeacher ? 'Попытки студентов' : 'Мои попытки'">
+      <n-card :title="isTeacher ? 'Попытки студентов' : 'Мои попытки'">
+        <template v-if="!offline" #header-extra>
+          <n-button size="small" :loading="attempts.isFetching.value" @click="attempts.refetch()">Обновить</n-button>
+        </template>
+        <div v-if="isTeacher" class="attempt-filters">
+          <n-select v-model:value="studentFilter" :options="studentOptions" placeholder="Все студенты"
+            :input-props="{ 'aria-label': 'Студент' }" filterable clearable />
+          <n-select v-model:value="statusFilter" :options="attemptStatusOptions" placeholder="Все статусы"
+            aria-label="Статус проверки" :virtual-scroll="false" clearable />
+        </div>
+        <n-spin :show="attempts.isLoading.value">
+          <n-alert v-if="attempts.isError.value" type="error" title="Не удалось загрузить попытки">
+            {{ errMessage(attempts.error.value) }}
+          </n-alert>
+          <n-empty v-if="attempts.data.value && !visibleAttempts.length"
+            :description="hasAttemptFilters ? 'По выбранным фильтрам попыток нет' : 'Попыток пока нет'" />
+          <n-list v-else-if="visibleAttempts.length" bordered>
+            <n-list-item v-for="(attempt, index) in visibleAttempts" :key="attempt.attempt_id ?? index">
+              <n-space vertical :size="4" class="attempt">
+                <n-space align="center" :size="8">
+                  <n-tag :type="attemptTag(attempt).type" size="small">{{ attemptTag(attempt).label }}</n-tag>
+                  <n-text v-if="isTeacher && attempt.student_id" strong>{{ studentName(attempt.student_id) }}</n-text>
+                  <n-text v-if="attempt.submitted_at" depth="3">{{ formatDate(attempt.submitted_at) }}</n-text>
+                </n-space>
+                <a v-if="githubRepository(attempt.repository_url ?? '')" :href="githubRepository(attempt.repository_url ?? '')" target="_blank" rel="noopener noreferrer">{{ attempt.repository_url }}</a>
+                <n-text v-if="attempt.revision" depth="3">Коммит {{ attempt.revision }}</n-text>
+                <n-text v-if="attempt.checkpoint_version !== undefined" depth="3">Контрольная точка {{ attempt.checkpoint_version }}</n-text>
+                <n-text v-if="attempt.test_number !== undefined && attempt.test_total !== undefined">Тест {{ attempt.test_number }} из {{ attempt.test_total }}</n-text>
+                <n-progress v-if="attemptTestProgress(attempt) !== undefined" type="line" :percentage="attemptTestProgress(attempt)"
+                  :show-indicator="false" aria-label="Доля завершённых тестов" />
+                <n-text v-if="attempt.verdict === 'OK' && attempt.score !== undefined">Баллы проверки · {{ scoreLabel(attempt.score, attempt.max_score) }}</n-text>
+                <n-text v-if="attempt.reason">{{ reasonLabel(attempt.reason) }}</n-text>
+                <n-text v-if="isTeacher && attempt.message" class="attempt-message">{{ attempt.message }}</n-text>
+                <n-button v-if="canStartAttempt && githubRepository(attempt.repository_url ?? '')" size="small" quaternary type="primary"
+                  @click="reuseRepository(attempt)">Использовать репозиторий</n-button>
               </n-space>
-              <a v-if="githubRepository(attempt.repository_url ?? '')" :href="githubRepository(attempt.repository_url ?? '')" target="_blank" rel="noopener noreferrer">{{ attempt.repository_url }}</a>
-              <n-text v-if="attempt.revision" depth="3">Коммит {{ attempt.revision }}</n-text>
-              <n-text v-if="attempt.checkpoint_version !== undefined" depth="3">Контрольная точка {{ attempt.checkpoint_version }}</n-text>
-              <n-text v-if="attempt.test_number !== undefined && attempt.test_total !== undefined">Тест {{ attempt.test_number }} из {{ attempt.test_total }}</n-text>
-              <n-text v-if="attempt.verdict === 'OK' && attempt.score !== undefined">Баллы проверки · {{ scoreLabel(attempt.score, attempt.max_score) }}</n-text>
-              <n-text v-if="attempt.reason">{{ reasonLabel(attempt.reason) }}</n-text>
-              <n-text v-if="isTeacher && attempt.message" class="attempt-message">{{ attempt.message }}</n-text>
-            </n-space>
-          </n-list-item>
-        </n-list>
-      </n-spin>
-    </n-card>
+            </n-list-item>
+          </n-list>
+        </n-spin>
+      </n-card>
+    </section>
   </n-space>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, toRef, watch } from 'vue'
-import { useMessage } from 'naive-ui'
+import { computed, nextTick, ref, toRef, watch } from 'vue'
+import { useMessage, type InputInst } from 'naive-ui'
 import { useQueryClient } from '@tanstack/vue-query'
+import type { CourseStudent } from '@/features/courses/queries'
 import { useOfflineStatus } from '@/shared/api/connection'
 import { refreshQueries } from '@/shared/api/queries'
 import { ApiError, errMessage } from '@/shared/api/unwrap'
-import { attemptTag, githubRepository, hasActiveAttempt, labNetworks, labTemplateTitles, provisioningTag, reasonLabel } from '../labModel'
+import {
+  attemptStatusOptions, attemptTag, attemptTestProgress, githubRepository, hasActiveAttempt,
+  labNetworks, labTemplateTitles, provisioningTag, reasonLabel, type LabAttempt,
+} from '../labModel'
 import { scoreLabel } from '../model'
 import { useLabAttemptsQuery, useLabDetailsQuery, useResetLabMutation, useSubmitLabMutation } from '../labQueries'
 import { studentTaskLists, taskKeys } from '../queries'
@@ -143,6 +160,7 @@ const props = defineProps<{
   score?: number
   maxScore?: number
   disabled: boolean
+  students: CourseStudent[]
   studentName: (id: string) => string
 }>()
 const offline = useOfflineStatus()
@@ -152,6 +170,7 @@ const details = useLabDetailsQuery(toRef(props, 'taskId'), toRef(props, 'courseI
 const attempts = useLabAttemptsQuery(toRef(props, 'taskId'), toRef(props, 'courseId'), toRef(props, 'isTeacher'), offline)
 const submit = useSubmitLabMutation()
 const reset = useResetLabMutation()
+const repositoryField = ref<InputInst>()
 const repositoryInput = ref('')
 const revisionInput = ref('')
 const envFile = ref<string | null>()
@@ -161,11 +180,52 @@ const revisionValid = computed(() => !revision.value || /^[\da-f]{40}$/i.test(re
 const busyAttempt = computed(() => hasActiveAttempt(attempts.data.value))
 const ready = computed(() => details.isSuccess.value && details.data.value?.provisioning_status === 'ready')
 const standStatus = computed(() => provisioningTag(details.data.value?.provisioning_status, props.isTeacher))
+const attemptHistory = ref<HTMLElement>()
+const studentFilter = ref<string | null>(null)
+const statusFilter = ref<string | null>(null)
+const hasAttemptFilters = computed(() => props.isTeacher && !!(studentFilter.value || statusFilter.value))
+const studentOptions = computed(() => {
+  const studentIds = new Set<string>()
+  for (const student of props.students) {
+    if (student.user_id) studentIds.add(student.user_id)
+  }
+  for (const attempt of attempts.data.value ?? []) {
+    if (attempt.student_id) studentIds.add(attempt.student_id)
+  }
+  if (studentFilter.value) studentIds.add(studentFilter.value)
+  return [...studentIds].map(value => ({ value, label: props.studentName(value) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'ru'))
+})
+const visibleAttempts = computed(() => {
+  const history = attempts.data.value ?? []
+  if (!hasAttemptFilters.value) return history
+  return history.filter(attempt => (!studentFilter.value || attempt.student_id === studentFilter.value) &&
+    (!statusFilter.value || attempt.status === statusFilter.value))
+})
 const finishedAttempts = computed(() => (attempts.data.value ?? [])
   .filter(attempt => attempt.status !== 'queued' && attempt.status !== 'running')
   .map(attempt => `${attempt.attempt_id}:${attempt.status}:${attempt.verdict}`).join(','))
-const canSubmit = computed(() => !!repositoryUrl.value && revisionValid.value && envFile.value !== null &&
+const canStartAttempt = computed(() =>
   ready.value && attempts.isSuccess.value && !busyAttempt.value && !submit.isPending.value && !offline.value && !props.isTeacher && !props.disabled)
+const canSubmit = computed(() => canStartAttempt.value && !!repositoryUrl.value && revisionValid.value && envFile.value !== null)
+
+async function showAttemptsFor(studentId: string) {
+  studentFilter.value = studentId
+  statusFilter.value = null
+  await nextTick()
+  attemptHistory.value?.focus()
+}
+
+defineExpose({ showAttemptsFor })
+
+async function reuseRepository(attempt: LabAttempt) {
+  const repository = githubRepository(attempt.repository_url ?? '')
+  if (!canStartAttempt.value || !repository) return
+  repositoryInput.value = repository
+  revisionInput.value = ''
+  await nextTick()
+  repositoryField.value?.focus()
+}
 
 watch([busyAttempt, offline, ready], ([busy, unavailable, prepared]) => {
   if (busy || unavailable || !prepared) envFile.value = undefined
@@ -217,11 +277,13 @@ function formatDate(value: string) {
 .lab-details dd { margin: 0; overflow-wrap: anywhere; }
 .script { white-space: pre-wrap; overflow-wrap: anywhere; }
 .submit-button { margin-top: 16px; }
+.attempt-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .attempt { overflow-wrap: anywhere; }
 .attempt a { color: #63e2b7; }
 .attempt-message { white-space: pre-wrap; }
 @media (max-width: 520px) {
   .lab-details { grid-template-columns: 1fr; gap: 4px; }
   .lab-details dd { margin-bottom: 8px; }
+  .attempt-filters { grid-template-columns: 1fr; }
 }
 </style>

@@ -19,6 +19,8 @@ const attemptStatuses = {
   error: { label: 'Техническая ошибка', type: 'error' },
 } as const
 
+export const attemptStatusOptions = Object.entries(attemptStatuses).map(([value, { label }]) => ({ value, label }))
+
 const phases = { loading: 'Загрузка решения', starting: 'Запуск решения', checking: 'Проверка решения' } as const
 const verdicts = {
   OK: { label: 'OK · Проверка завершена', type: 'success' },
@@ -59,6 +61,13 @@ export function provisioningTag(status: LabDetails['provisioning_status'] | unde
 
 export const hasActiveAttempt = (attempts?: LabAttempt[]) =>
   attempts?.some(attempt => attempt.status === 'queued' || attempt.status === 'running') ?? false
+
+export function attemptTestProgress(attempt: LabAttempt) {
+  const { status, phase, test_number, test_total } = attempt
+  if (status !== 'running' || phase !== 'checking' || test_number === undefined || test_total === undefined ||
+    test_number < 1 || test_number > test_total) return undefined
+  return Math.floor((test_number - 1) * 100 / test_total)
+}
 
 export function githubRepository(value: string) {
   return value.length <= 2048 && /^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+\/?$/.test(value)

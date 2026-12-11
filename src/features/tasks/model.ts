@@ -7,7 +7,7 @@ export type TaskType = StudentTask['task_type'] | 'text'
 export const isCheckboxTask = (type: TaskType | undefined) => !type || type === 'checkbox'
 
 // В сохранённых курсах могут быть текстовые задания из предыдущего контракта.
-export type TextSubmission = Partial<Schemas['SubmissionResult']> & { answer_text?: string }
+export type TextSubmission = { submission_status?: keyof typeof submissionStatuses; answer_text?: string }
 export type TaskListItem = Omit<StudentTask, 'completed' | 'task_type'> &
   TextSubmission & { completed?: boolean; task_type?: TaskType }
 

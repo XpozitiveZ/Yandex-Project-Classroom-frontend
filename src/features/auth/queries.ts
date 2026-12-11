@@ -1,5 +1,6 @@
 import { apiClient } from '@/shared/api'
 import { readRefreshedAccessToken } from '@/shared/api/refresh-access-token'
+import type { components } from '@/shared/api/types.gen'
 import { unwrap } from '@/shared/api/unwrap'
 import { useAuthStore } from '@/shared/auth/store'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
@@ -95,7 +96,7 @@ export const useUpdateProfileMutation = () => {
   const authStore = useAuthStore()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (body: { first_name?: string; last_name?: string }) => {
+    mutationFn: async (body: components['schemas']['UpdateMeRequest']) => {
       const { sessionId, user } = authStore
       const data = unwrap(await apiClient.PATCH('/auth/me', { body }))
       if (authStore.sessionId !== sessionId) throw new DOMException('Сессия изменилась', 'AbortError')
